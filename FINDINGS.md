@@ -89,6 +89,14 @@ What carries the guidance: the absolute value of a pair's mean distance, or its 
 
 So the carrier is relative ordering, but at the scale of the protein's whole candidate set, not only within residue-sharing competitors. One recorded caveat: the restricted rank discards every relation to pairs outside the competing set, so part of its loss may come from that removal rather than from competition being irrelevant.
 
+## The deviation from the starting distance carries almost nothing (G3-04)
+
+G3-04 replaced the guidance value with the pair's deviation from its frame-0 distance (offset = mean distance − frame-0 distance), as a value and as a whole-set rank, on the same base. Premise checks passed at all horizons and the shuffled control recovered ≈ 0. The offset value's ratio to the absolute-value condition was 0.021–0.061 pooled, and the offset rank's ratio was 0.016–0.054 — at every horizon, essentially nothing. The carrier is therefore not how much a pair moved from where it started, but the ordering of the mean distances themselves: where the pair ends up relative to the others, not the size or direction of its displacement.
+
+## The rank must stay fine-grained (G3-05)
+
+G3-05 coarsened the whole-set rank on the same base: 10 equal-frequency bins, 5 bins, 2 bins, and a flag for the closest 10% only. Premise checks passed at all horizons. Ratios to the absolute-value condition (pooled): 10 bins 0.417–0.525, 5 bins 0.134–0.197, 2 bins 0.021–0.047, closest-10% flag 0.367–0.445. Both lines fixed in advance were missed (10 bins ≥ 0.8; closest-10% ≥ 0.5), and the loss is monotone in coarseness. What G3-01 identified as the carrier is the fine-grained ordering itself, not a coarse position such as being in the closest group.
+
 ## Adding the competing-set rank does not close the gap (G3-02)
 
 G3-02 fed both ranks together (whole-set rank + competing-set rank) on the same base. Premise checks passed at all horizons, and the shuffled control recovered ≈ 0 (−0.03 to −0.00). The ratio to the absolute-value condition was 0.805–0.866 pooled — below the 0.95 line fixed in advance at every horizon, so the gap left by discarding absolute values is not closed by adding the competing-set rank. The difference between the two-rank condition and the whole-set rank alone was −0.009 to +0.011, within the 0.03 line fixed in advance, with no consistent sign. So the low value of the competing-set rank alone in G3-01 is not because competition information works only in combination: the competing-set rank carries almost no information beyond the whole-set rank.
