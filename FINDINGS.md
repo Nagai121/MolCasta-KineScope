@@ -80,6 +80,17 @@ When running explicit-solvent MD directly (without any time gap between the hist
 
 ---
 
+## Rank-only guidance: most of the gain survives discarding absolute distances (G3-01)
+
+What carries the guidance: the absolute value of a pair's mean distance, or its relative position among the other candidate pairs? Using the E01 public base (static20, H-bond formation, horizons 1–90 ns), the guidance value (mean pair distance over frames 0–10, recovery 0.91–0.95) was replaced by rank-only quantities, with the decision rule fixed in advance (ratio to the absolute-value condition ≥ 0.8 = largely preserved; ≤ 0.5 = strong form rejected). Premise checks against the E01 records passed at all horizons, and a shuffled-rank control recovered ≈ 0 (−0.03 to −0.00), so no leakage is indicated.
+
+- **Rank within the whole candidate set of a protein (per replica block):** recovery 0.73–0.82, ratio to the absolute-value condition **0.80–0.87** (pooled; 0.88–0.94 for per-protein means). Discarding absolute distances entirely and keeping only the ordering retains about four fifths of the guidance.
+- **Rank restricted to pairs sharing a residue (the competing set, median size 8):** recovery 0.20–0.28, ratio **0.22–0.29** at every horizon. The ordering inside the competing set alone does not carry most of the guidance.
+
+So the carrier is relative ordering, but at the scale of the protein's whole candidate set, not only within residue-sharing competitors. One recorded caveat: the restricted rank discards every relation to pairs outside the competing set, so part of its loss may come from that removal rather than from competition being irrelevant.
+
+---
+
 ## Open directions
 
 If you want to build on these findings, two concrete directions stand out:
@@ -115,4 +126,5 @@ Earlier internal experiments in this repository (preserved in `experiments/` for
 | Public verification (generative MD diagnostic) | MDGen evaluated on 25 strictly held-out test proteins | [experiments/E04_public_generator_static_redundancy](experiments/E04_public_generator_static_redundancy/README.md) |
 | **Paired 6-phenomena replication (49 proteins)** | **Strictly paired GBn2 vs. MDGen vs. Hybrid across all 6 phenomena (117,803 pairs, 2,000 protein bootstraps)** | [experiments/E05_paired_6phenomena_replication](experiments/E05_paired_6phenomena_replication/README.md) |
 | Static-physics elimination & spatial clustering | Individual physical feature tests (χ, H-bond network, E-field, φ/ψ, bridging water, CHARMM36m energy, combined, clustering) | `experiments/K3-01_*` – `K3-08_*` |
+| Rank-only guidance (G3) | Guidance value replaced by rank-only quantities on the E01 public base: whole-set rank preserves ~80%, competing-set rank ~25% | [experiments/G3-01_hb_formation_rank_only_e01_public_base](experiments/G3-01_hb_formation_rank_only_e01_public_base/README.md) |
 | Literature review & novelty audit | Prior work in biophysics, MD datasets, and generative MD | [docs/literature/README.md](docs/literature/README.md) |
