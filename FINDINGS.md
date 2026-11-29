@@ -91,7 +91,7 @@ So the carrier is relative ordering, but at the scale of the protein's whole can
 
 ## Adding the competing-set rank does not close the gap (G3-02)
 
-G3-02 fed both ranks together (whole-set rank + competing-set rank) on the same base. Premise checks passed at all horizons, and the shuffled control recovered ≈ 0 (−0.03 to −0.00). The ratio to the absolute-value condition was 0.830–0.866 pooled — below the 0.95 line fixed in advance at every horizon, so the gap left by discarding absolute values is not closed by adding the competing-set rank. The difference between the two-rank condition and the whole-set rank alone was −0.009 to +0.011, within the 0.03 line fixed in advance, with no consistent sign. So the low value of the competing-set rank alone in G3-01 is not because competition information works only in combination: the competing-set rank carries almost no information beyond the whole-set rank.
+G3-02 fed both ranks together (whole-set rank + competing-set rank) on the same base. Premise checks passed at all horizons, and the shuffled control recovered ≈ 0 (−0.03 to −0.00). The ratio to the absolute-value condition was 0.805–0.866 pooled — below the 0.95 line fixed in advance at every horizon, so the gap left by discarding absolute values is not closed by adding the competing-set rank. The difference between the two-rank condition and the whole-set rank alone was −0.009 to +0.011, within the 0.03 line fixed in advance, with no consistent sign. So the low value of the competing-set rank alone in G3-01 is not because competition information works only in combination: the competing-set rank carries almost no information beyond the whole-set rank.
 
 ---
 
