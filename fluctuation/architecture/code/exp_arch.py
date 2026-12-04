@@ -586,6 +586,68 @@ def run_ens(labels_dir, split, sizes, feature_set):
     return out
 
 
+def run_ens3(labels_dir, split, sizes):
+    """A15: average of three pooled models - HistGradientBoosting on the
+    full feature set, HistGradientBoosting without the sequence
+    distribution, and ExtraTrees on the full feature set."""
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    caches = {fs: {m: build(labels_dir, train_all + val + test, m, fs) for m in MODES}
+              for fs in ("full", "spatfull")}
+    combos = [("full", "hgb"), ("spatfull", "hgb"), ("full", "et")]
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        per_mode = {m: {"n_train": int(len(stack(caches["full"][m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+        models = {}
+        for fs, learner in combos:
+            cache = caches[fs]
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], train_prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            clf = make_learner(learner)
+            clf.fit(np.concatenate(Xs), np.concatenate(ys))
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+            models[(fs, learner)] = clf
+        for part, prots in (("val", val), ("test", test)):
+            all_preds = []
+            for fs, learner in combos:
+                cache = caches[fs]
+                Xs = []
+                for mi, mode in enumerate(MODES):
+                    X, Y = stack(cache[mode], prots)
+                    for hi in range(6):
+                        oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                        lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                        oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                        Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                all_preds.append(models[(fs, learner)].predict_proba(np.concatenate(Xs))[:, 1])
+            pa = np.mean(all_preds, axis=0)
+            off = 0
+            for mode in MODES:
+                X, Y = stack(caches["full"][mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
 def run_ens_feat(labels_dir, split, sizes):
     """A14: average of two pooled models trained on different feature sets
     (full, which includes the sequence distribution, and spatfull, which
@@ -795,6 +857,8 @@ CONFIGS = {
     # Round 6/7
     "A13_pool_fullk": ("fullk", "pool_both"),
     "A14_ens_feat": ("full", "ens_feat"),
+    # Round 8
+    "A15_ens3": ("full", "ens3"),
 }
 
 
@@ -818,6 +882,8 @@ def main():
             results = run_ens(labels_dir, split, sizes, feature_set)
         elif org == "ens_feat":
             results = run_ens_feat(labels_dir, split, sizes)
+        elif org == "ens3":
+            results = run_ens3(labels_dir, split, sizes)
         elif org == "stack":
             results = run_stack(labels_dir, split, sizes, feature_set)
         else:
