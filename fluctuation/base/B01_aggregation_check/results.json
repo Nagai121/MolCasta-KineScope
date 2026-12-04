@@ -1,0 +1,305 @@
+{
+  "experiment": "B01_aggregation_check",
+  "train_proteins": [
+    "1h02_B",
+    "1tzw_A",
+    "1uha_A",
+    "2e5y_B",
+    "2g7o_A",
+    "2hng_A",
+    "2jek_A",
+    "2w9y_A",
+    "2y1q_A",
+    "2ysk_A",
+    "3ush_B",
+    "3v3l_A",
+    "4cv4_A",
+    "4ksn_C",
+    "4o66_D",
+    "5wfy_A",
+    "6bn0_A",
+    "6o2v_A",
+    "6ono_C",
+    "7ead_A"
+  ],
+  "test_proteins": [
+    "1doi_A",
+    "1lr0_A",
+    "2pv4_A",
+    "3bwu_D",
+    "5iqj_C"
+  ],
+  "per_mode": {
+    "rot_flip": {
+      "1": {
+        "pooled_auprc": 0.2814800977659263,
+        "protein_equal_auprc": 0.2935639646907643,
+        "diff": 0.012083866924837983,
+        "n_proteins_used": 5
+      },
+      "5": {
+        "pooled_auprc": 0.37556162850849134,
+        "protein_equal_auprc": 0.37938404690233873,
+        "diff": 0.0038224183938473932,
+        "n_proteins_used": 5
+      },
+      "10": {
+        "pooled_auprc": 0.43860260699392406,
+        "protein_equal_auprc": 0.4438184855181332,
+        "diff": 0.005215878524209128,
+        "n_proteins_used": 5
+      },
+      "30": {
+        "pooled_auprc": 0.49449520475634384,
+        "protein_equal_auprc": 0.4913558105192183,
+        "diff": -0.003139394237125559,
+        "n_proteins_used": 5
+      },
+      "50": {
+        "pooled_auprc": 0.48045158920244346,
+        "protein_equal_auprc": 0.48249572250114525,
+        "diff": 0.002044133298701789,
+        "n_proteins_used": 5
+      },
+      "90": {
+        "pooled_auprc": 0.5188814060340043,
+        "protein_equal_auprc": 0.5151038932976603,
+        "diff": -0.0037775127363440797,
+        "n_proteins_used": 5
+      }
+    },
+    "sasa_expose": {
+      "1": {
+        "pooled_auprc": 0.15477918432792018,
+        "protein_equal_auprc": 0.2004805335515507,
+        "diff": 0.04570134922363053,
+        "n_proteins_used": 5
+      },
+      "5": {
+        "pooled_auprc": 0.1414277329749313,
+        "protein_equal_auprc": 0.20609597853777256,
+        "diff": 0.06466824556284126,
+        "n_proteins_used": 5
+      },
+      "10": {
+        "pooled_auprc": 0.17712377644363278,
+        "protein_equal_auprc": 0.2529595307985445,
+        "diff": 0.07583575435491172,
+        "n_proteins_used": 5
+      },
+      "30": {
+        "pooled_auprc": 0.24496300403504792,
+        "protein_equal_auprc": 0.30012233389195186,
+        "diff": 0.055159329856903944,
+        "n_proteins_used": 5
+      },
+      "50": {
+        "pooled_auprc": 0.2051302586069625,
+        "protein_equal_auprc": 0.2332207059051819,
+        "diff": 0.028090447298219412,
+        "n_proteins_used": 5
+      },
+      "90": {
+        "pooled_auprc": 0.23233267283565778,
+        "protein_equal_auprc": 0.34593946897212285,
+        "diff": 0.11360679613646507,
+        "n_proteins_used": 5
+      }
+    },
+    "sasa_bury": {
+      "1": {
+        "pooled_auprc": 0.10111742571261038,
+        "protein_equal_auprc": 0.12762265261107408,
+        "diff": 0.0265052268984637,
+        "n_proteins_used": 5
+      },
+      "5": {
+        "pooled_auprc": 0.09656352655775971,
+        "protein_equal_auprc": 0.1051083202830303,
+        "diff": 0.008544793725270589,
+        "n_proteins_used": 5
+      },
+      "10": {
+        "pooled_auprc": 0.17384592469653024,
+        "protein_equal_auprc": 0.18844846340705237,
+        "diff": 0.01460253871052214,
+        "n_proteins_used": 5
+      },
+      "30": {
+        "pooled_auprc": 0.1685237842691539,
+        "protein_equal_auprc": 0.18983314269635024,
+        "diff": 0.021309358427196334,
+        "n_proteins_used": 5
+      },
+      "50": {
+        "pooled_auprc": 0.13149777296116866,
+        "protein_equal_auprc": 0.14498240813756352,
+        "diff": 0.013484635176394866,
+        "n_proteins_used": 5
+      },
+      "90": {
+        "pooled_auprc": 0.161459731982031,
+        "protein_equal_auprc": 0.18155444581376057,
+        "diff": 0.02009471383172956,
+        "n_proteins_used": 5
+      }
+    },
+    "ss_form": {
+      "1": {
+        "pooled_auprc": 0.09231618899898528,
+        "protein_equal_auprc": 0.14797959297770563,
+        "diff": 0.055663403978720355,
+        "n_proteins_used": 5
+      },
+      "5": {
+        "pooled_auprc": 0.1570585693987207,
+        "protein_equal_auprc": 0.19429617593828202,
+        "diff": 0.03723760653956132,
+        "n_proteins_used": 5
+      },
+      "10": {
+        "pooled_auprc": 0.12197961591457963,
+        "protein_equal_auprc": 0.1464660857947958,
+        "diff": 0.024486469880216175,
+        "n_proteins_used": 5
+      },
+      "30": {
+        "pooled_auprc": 0.14605199852911316,
+        "protein_equal_auprc": 0.17305468276095662,
+        "diff": 0.02700268423184346,
+        "n_proteins_used": 5
+      },
+      "50": {
+        "pooled_auprc": 0.18230668962936594,
+        "protein_equal_auprc": 0.22426853718308778,
+        "diff": 0.04196184755372184,
+        "n_proteins_used": 5
+      },
+      "90": {
+        "pooled_auprc": 0.15608290757655718,
+        "protein_equal_auprc": 0.18447494602459374,
+        "diff": 0.02839203844803656,
+        "n_proteins_used": 5
+      }
+    },
+    "ss_diss": {
+      "1": {
+        "pooled_auprc": 0.19044115789391505,
+        "protein_equal_auprc": 0.20083668534122506,
+        "diff": 0.01039552744731001,
+        "n_proteins_used": 5
+      },
+      "5": {
+        "pooled_auprc": 0.29578044429453115,
+        "protein_equal_auprc": 0.2896040355410848,
+        "diff": -0.0061764087534463274,
+        "n_proteins_used": 5
+      },
+      "10": {
+        "pooled_auprc": 0.1625805032166857,
+        "protein_equal_auprc": 0.18258330665868866,
+        "diff": 0.020002803442002948,
+        "n_proteins_used": 5
+      },
+      "30": {
+        "pooled_auprc": 0.22395263593171952,
+        "protein_equal_auprc": 0.25989629813484405,
+        "diff": 0.03594366220312453,
+        "n_proteins_used": 5
+      },
+      "50": {
+        "pooled_auprc": 0.19650483263127005,
+        "protein_equal_auprc": 0.20515945804562413,
+        "diff": 0.008654625414354078,
+        "n_proteins_used": 5
+      },
+      "90": {
+        "pooled_auprc": 0.19483742014598923,
+        "protein_equal_auprc": 0.21748225111296932,
+        "diff": 0.022644830966980084,
+        "n_proteins_used": 5
+      }
+    },
+    "pocket_open": {
+      "1": {
+        "pooled_auprc": 0.0055513562517150936,
+        "protein_equal_auprc": 0.028532484052563367,
+        "diff": 0.022981127800848274,
+        "n_proteins_used": 2
+      },
+      "5": {
+        "pooled_auprc": 0.012238691648864026,
+        "protein_equal_auprc": 0.025124288819548982,
+        "diff": 0.012885597170684956,
+        "n_proteins_used": 4
+      },
+      "10": {
+        "pooled_auprc": 0.02915772460845749,
+        "protein_equal_auprc": 0.05643710465551912,
+        "diff": 0.02727938004706163,
+        "n_proteins_used": 3
+      },
+      "30": {
+        "pooled_auprc": 0.07004152624219716,
+        "protein_equal_auprc": 0.10348113185791888,
+        "diff": 0.03343960561572172,
+        "n_proteins_used": 4
+      },
+      "50": {
+        "pooled_auprc": 0.08118586284340834,
+        "protein_equal_auprc": 0.12363026244066196,
+        "diff": 0.042444399597253615,
+        "n_proteins_used": 3
+      },
+      "90": {
+        "pooled_auprc": 0.03668345293995427,
+        "protein_equal_auprc": 0.07417148944026168,
+        "diff": 0.03748803650030741,
+        "n_proteins_used": 3
+      }
+    },
+    "pocket_close": {
+      "1": {
+        "pooled_auprc": 0.0356126315015871,
+        "protein_equal_auprc": 0.07913034084339705,
+        "diff": 0.04351770934180996,
+        "n_proteins_used": 3
+      },
+      "5": {
+        "pooled_auprc": 0.07860321157076153,
+        "protein_equal_auprc": 0.1284604708467055,
+        "diff": 0.04985725927594398,
+        "n_proteins_used": 4
+      },
+      "10": {
+        "pooled_auprc": 0.12762044684142818,
+        "protein_equal_auprc": 0.1303662442419718,
+        "diff": 0.0027457974005436203,
+        "n_proteins_used": 5
+      },
+      "30": {
+        "pooled_auprc": 0.15467288650127,
+        "protein_equal_auprc": 0.2466312644573721,
+        "diff": 0.0919583779561021,
+        "n_proteins_used": 5
+      },
+      "50": {
+        "pooled_auprc": 0.1132545795666722,
+        "protein_equal_auprc": 0.2735421746092234,
+        "diff": 0.16028759504255122,
+        "n_proteins_used": 5
+      },
+      "90": {
+        "pooled_auprc": 0.11540490179202072,
+        "protein_equal_auprc": 0.17598190766611005,
+        "diff": 0.06057700587408933,
+        "n_proteins_used": 5
+      }
+    }
+  },
+  "macro": {
+    "pooled_auprc": 0.1799561325031978,
+    "protein_equal_auprc": 0.21318288398762686,
+    "train_seconds": 87.42554187774658
+  }
+}
