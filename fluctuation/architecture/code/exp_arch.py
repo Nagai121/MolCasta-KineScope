@@ -156,6 +156,41 @@ def ctx_features(Xfull, ca_xyz, n_rows):
 
 
 REL_COLS = (C_RSASA, C_LOC_R, 2, 3, C_SS, 7)
+_GNM_CACHE = {}
+
+
+def gnm_fluct(ca):
+    """Per-residue mean-square fluctuation from an elastic network model
+    built on the time-0 C-alpha coordinates (10 A cutoff, pseudo-inverse
+    of the Kirchhoff matrix). Cached per protein/replica."""
+    key = (ca.shape[0], float(ca.sum()), float(ca[0, 0]))
+    if key in _GNM_CACHE:
+        return _GNM_CACHE[key]
+    d = np.linalg.norm(ca[:, None, :] - ca[None, :, :], axis=2)
+    adj = ((d < 10.0) & (d > 0)).astype(np.float64)
+    K = -adj
+    np.fill_diagonal(K, adj.sum(axis=1))
+    w, v = np.linalg.eigh(K)
+    keep = w > 1e-8
+    fluct = ((v[:, keep] ** 2) / w[keep]).sum(axis=1)
+    _GNM_CACHE[key] = fluct
+    return fluct
+
+
+def gnm_features(Xfull, res_idx, ca, nbr):
+    """Fluctuation features for the candidate residues."""
+    fluct = gnm_fluct(ca)
+    logf = np.log(fluct + 1e-12)
+    ptr, idx = nbr["nbr8_ptr"], nbr["nbr8_idx"]
+    rows = []
+    for r in res_idx:
+        j = idx[ptr[r]:ptr[r + 1]]
+        rows.append([float(fluct[r]), float(logf[r]),
+                     float((fluct < fluct[r]).mean()),
+                     float(fluct[j].mean()) if len(j) else 0.0,
+                     float(fluct[r] - fluct.mean()),
+                     float(logf[r] - logf.mean())])
+    return np.asarray(rows, dtype=np.float32)
 
 
 def rel_features(Xfull, res_idx):
@@ -256,18 +291,21 @@ def build(labels_dir, split_proteins, mode, feature_set):
             Xfull = z[f"r{r}_res_X"]
             X = Xfull[res].copy()
             if feature_set in ("thr", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "spatfull", "fullk", "fullr"):
+                               "seqspatthr_bins", "full", "spatfull", "fullk", "fullr",
+                               "fullg"):
                 X = np.concatenate([X, thr_features(X, mode, z[f"r{r}_nbr_cnt"][res])], axis=1)
             if feature_set in ("seq", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "fullk", "fullr"):
+                               "seqspatthr_bins", "full", "fullk", "fullr", "fullg"):
                 X = np.concatenate([X, seq_features(Xfull, res)], axis=1)
             if feature_set in ("spat", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "spatfull", "fullk", "fullr"):
+                               "seqspatthr_bins", "full", "spatfull", "fullk", "fullr",
+                               "fullg"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist",
                         "nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, spat_features(Xfull, res, sub)], axis=1)
-            if feature_set in ("seqspatthr_bins", "full", "spatfull", "fullk", "fullr"):
+            if feature_set in ("seqspatthr_bins", "full", "spatfull", "fullk", "fullr",
+                               "fullg"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, bin_features(Xfull, res, sub)], axis=1)
@@ -277,7 +315,13 @@ def build(labels_dir, split_proteins, mode, feature_set):
                 X = np.concatenate([X, kernel_features(Xfull, res, sub)], axis=1)
             if feature_set == "fullr":
                 X = np.concatenate([X, rel_features(Xfull, res)], axis=1)
-            if feature_set in ("seqspatthr_ctx", "full", "spatfull", "fullk", "fullr"):
+            if feature_set == "fullg":
+                sub8 = {k: nbr[f"r{r}_{k}"] for k in
+                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist")}
+                X = np.concatenate([X, gnm_features(Xfull, res, nbr[f"r{r}_ca_xyz"], sub8)],
+                                   axis=1)
+            if feature_set in ("seqspatthr_ctx", "full", "spatfull", "fullk", "fullr",
+                               "fullg"):
                 X = np.concatenate([X, ctx_features(Xfull, nbr[f"r{r}_ca_xyz"], len(res))], axis=1)
             Xs.append(X)
             Ys.append(z[f"r{r}_{mode}_y"])
@@ -1175,6 +1219,8 @@ CONFIGS = {
     "A22_ens5r": ("full", "ens5r"),
     # Round 16
     "A23_wens": ("full", "wens"),
+    # Round 17
+    "A24_pool_fullg": ("fullg", "pool_both"),
 }
 
 
