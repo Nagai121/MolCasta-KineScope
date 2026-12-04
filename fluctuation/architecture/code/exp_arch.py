@@ -586,16 +586,18 @@ def run_ens(labels_dir, split, sizes, feature_set):
     return out
 
 
-def run_ens3(labels_dir, split, sizes):
+def run_ens3(labels_dir, split, sizes, combos=None, caches_needed=("full", "spatfull")):
     """A15: average of three pooled models - HistGradientBoosting on the
     full feature set, HistGradientBoosting without the sequence
-    distribution, and ExtraTrees on the full feature set."""
+    distribution, and ExtraTrees on the full feature set.
+    A16 reuses this with a fourth model on the kernel feature set."""
     train_all, val, test = split["train"], split["val"], split["test"]
     order = train_all[:]
     random.Random(12345).shuffle(order)
     caches = {fs: {m: build(labels_dir, train_all + val + test, m, fs) for m in MODES}
-              for fs in ("full", "spatfull")}
-    combos = [("full", "hgb"), ("spatfull", "hgb"), ("full", "et")]
+              for fs in caches_needed}
+    if combos is None:
+        combos = [("full", "hgb"), ("spatfull", "hgb"), ("full", "et")]
     out = []
     for size in sizes:
         train_prots = sorted(order[:size])
@@ -859,6 +861,8 @@ CONFIGS = {
     "A14_ens_feat": ("full", "ens_feat"),
     # Round 8
     "A15_ens3": ("full", "ens3"),
+    # Round 9
+    "A16_ens4": ("full", "ens4"),
 }
 
 
@@ -884,6 +888,11 @@ def main():
             results = run_ens_feat(labels_dir, split, sizes)
         elif org == "ens3":
             results = run_ens3(labels_dir, split, sizes)
+        elif org == "ens4":
+            results = run_ens3(labels_dir, split, sizes,
+                                combos=[("full", "hgb"), ("spatfull", "hgb"),
+                                        ("full", "et"), ("fullk", "hgb")],
+                                caches_needed=("full", "spatfull", "fullk"))
         elif org == "stack":
             results = run_stack(labels_dir, split, sizes, feature_set)
         else:
