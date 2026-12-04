@@ -177,6 +177,28 @@ def gnm_fluct(ca):
     return fluct
 
 
+def group_features(Xfull, res_idx, nbr):
+    """For each candidate, how many other candidates of the same
+    phenomenon are nearby in space, and what they look like. Candidate
+    lists are defined from the time-0 structure alone, so this uses no
+    future information. It targets collective phenomena, above all the
+    two pocket phenomena, whose definition counts changed neighbours."""
+    ptr, idx = nbr["nbr8_ptr"], nbr["nbr8_idx"]
+    cand = set(int(r) for r in res_idx)
+    rows = []
+    for r in res_idx:
+        j = [int(x) for x in idx[ptr[r]:ptr[r + 1]] if int(x) in cand]
+        if j:
+            nb = Xfull[j]
+            rows.append([float(len(j)), float(nb[:, C_RSASA].mean()),
+                         float(nb[:, C_LOC_R].mean()),
+                         float(nb[:, C_SS].mean()),
+                         float((nb[:, C_RSASA] > 0.25).mean())])
+        else:
+            rows.append([0.0, 0.0, 0.0, 0.0, 0.0])
+    return np.asarray(rows, dtype=np.float32)
+
+
 def gnm_features(Xfull, res_idx, ca, nbr):
     """Fluctuation features for the candidate residues."""
     fluct = gnm_fluct(ca)
@@ -292,20 +314,21 @@ def build(labels_dir, split_proteins, mode, feature_set):
             X = Xfull[res].copy()
             if feature_set in ("thr", "seqthr", "seqspatthr", "seqspatthr_ctx",
                                "seqspatthr_bins", "full", "spatfull", "fullk", "fullr",
-                               "fullg"):
+                               "fullg", "fullgrp"):
                 X = np.concatenate([X, thr_features(X, mode, z[f"r{r}_nbr_cnt"][res])], axis=1)
             if feature_set in ("seq", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "fullk", "fullr", "fullg"):
+                               "seqspatthr_bins", "full", "fullk", "fullr", "fullg",
+                               "fullgrp"):
                 X = np.concatenate([X, seq_features(Xfull, res)], axis=1)
             if feature_set in ("spat", "seqspatthr", "seqspatthr_ctx",
                                "seqspatthr_bins", "full", "spatfull", "fullk", "fullr",
-                               "fullg"):
+                               "fullg", "fullgrp"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist",
                         "nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, spat_features(Xfull, res, sub)], axis=1)
             if feature_set in ("seqspatthr_bins", "full", "spatfull", "fullk", "fullr",
-                               "fullg"):
+                               "fullg", "fullgrp"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, bin_features(Xfull, res, sub)], axis=1)
@@ -320,8 +343,12 @@ def build(labels_dir, split_proteins, mode, feature_set):
                         ("nbr8_ptr", "nbr8_idx", "nbr8_dist")}
                 X = np.concatenate([X, gnm_features(Xfull, res, nbr[f"r{r}_ca_xyz"], sub8)],
                                    axis=1)
+            if feature_set == "fullgrp":
+                sub8 = {k: nbr[f"r{r}_{k}"] for k in
+                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist")}
+                X = np.concatenate([X, group_features(Xfull, res, sub8)], axis=1)
             if feature_set in ("seqspatthr_ctx", "full", "spatfull", "fullk", "fullr",
-                               "fullg"):
+                               "fullg", "fullgrp"):
                 X = np.concatenate([X, ctx_features(Xfull, nbr[f"r{r}_ca_xyz"], len(res))], axis=1)
             Xs.append(X)
             Ys.append(z[f"r{r}_{mode}_y"])
@@ -791,6 +818,115 @@ def run_wens(labels_dir, split, sizes):
     return out
 
 
+def _pooled_rows(cache, prots, horizons):
+    Xs, ys = [], []
+    for mi, mode in enumerate(MODES):
+        X, Y = stack(cache[mode], prots)
+        for hi in horizons:
+            oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+            lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+            oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+            Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+            ys.append(Y[:, hi])
+    return np.concatenate(Xs), np.concatenate(ys)
+
+
+def run_cascade(labels_dir, split, sizes, feature_set):
+    """A27: stage 1 predicts the 1 ns probability from the time-0
+    features; stage 2 (pooled over all horizons) receives that
+    probability as an extra input. Training-row stage-1 predictions
+    are made by protein 5-fold cross-fitting so a row's own label
+    never leaks into its stage-1 input."""
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    cache = {m: build(labels_dir, train_all + val + test, m, feature_set) for m in MODES}
+
+    def rows_1ns(prots):
+        return _pooled_rows(cache, prots, (0,))
+
+    def rows_all(prots, p1_by_mode):
+        Xs, ys = [], []
+        for mi, mode in enumerate(MODES):
+            X, Y = stack(cache[mode], prots)
+            for hi in range(6):
+                oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                Xs.append(np.concatenate([X, oh_m, lh, oh_h,
+                                          p1_by_mode[mi].reshape(-1, 1)], axis=1))
+                ys.append(Y[:, hi])
+        return np.concatenate(Xs), np.concatenate(ys)
+
+    def p1_for(clf, prots):
+        X1, _ = rows_1ns(prots)
+        pa = clf.predict_proba(X1)[:, 1]
+        out = []
+        off = 0
+        for mode in MODES:
+            n = len(stack(cache[mode], prots)[0])
+            out.append(pa[off:off + n]); off += n
+        return out
+
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        per_mode = {m: {"n_train": int(len(stack(cache[m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+        Xtr, ytr = rows_1ns(train_prots)
+        stage1_full = HistGradientBoostingClassifier(**MODEL_PARAMS)
+        stage1_full.fit(Xtr, ytr)
+        buf = io.BytesIO(); pickle.dump(stage1_full, buf); mbytes += len(buf.getvalue())
+        # Cross-fitted stage-1 predictions for the training rows.
+        folds = [train_prots[i::5] for i in range(5)]
+        p1_cf = []
+        for mi, mode in enumerate(MODES):
+            p1_cf.append(np.zeros(len(stack(cache[mode], train_prots)[0]), np.float32))
+        for fi in range(5):
+            held = set(folds[fi])
+            rest = [p for p in train_prots if p not in held]
+            if not rest:
+                continue
+            Xf, yf = rows_1ns(rest)
+            clf = HistGradientBoostingClassifier(**MODEL_PARAMS)
+            clf.fit(Xf, yf)
+            p1h = p1_for(clf, train_prots)
+            for mi, mode in enumerate(MODES):
+                X, _ = stack(cache[mode], train_prots)
+                # rows of held-out proteins inside this mode block
+                sel = np.zeros(len(X), bool)
+                cum = 0
+                for p in train_prots:
+                    n = len(stack(cache[mode], [p])[0])
+                    if p in held:
+                        sel[cum:cum + n] = True
+                    cum += n
+                p1_cf[mi][sel] = p1h[mi][sel]
+        X2, y2 = rows_all(train_prots, p1_cf)
+        stage2 = HistGradientBoostingClassifier(**MODEL_PARAMS)
+        stage2.fit(X2, y2)
+        buf = io.BytesIO(); pickle.dump(stage2, buf); mbytes += len(buf.getvalue())
+        for part, prots in (("val", val), ("test", test)):
+            p1p = p1_for(stage1_full, prots)
+            X2p, _ = rows_all(prots, p1p)
+            pa = stage2.predict_proba(X2p)[:, 1]
+            off = 0
+            for mode in MODES:
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
 def run_bag(labels_dir, split, sizes, feature_set, n_bags=5):
     """A21: pooled model trained on bootstrap resamples of the training
     protein list (sampling proteins with replacement), averaged over
@@ -1223,6 +1359,10 @@ CONFIGS = {
     "A24_pool_fullg": ("fullg", "pool_both"),
     # Round 18
     "A25_ens_gnm": ("full", "ens_gnm"),
+    # Round 19
+    "A26_pool_fullgrp": ("fullgrp", "pool_both"),
+    # Round 20
+    "A27_cascade": ("full", "cascade"),
 }
 
 
@@ -1259,6 +1399,8 @@ def main():
             results = run_pool_split(labels_dir, split, sizes, feature_set)
         elif org == "bag":
             results = run_bag(labels_dir, split, sizes, feature_set)
+        elif org == "cascade":
+            results = run_cascade(labels_dir, split, sizes, feature_set)
         elif org == "wens":
             results = run_wens(labels_dir, split, sizes)
         elif org == "ens_gnm":
