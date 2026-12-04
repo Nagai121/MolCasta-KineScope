@@ -155,6 +155,28 @@ def ctx_features(Xfull, ca_xyz, n_rows):
     return np.tile(ctx, (n_rows, 1))
 
 
+def kernel_features(Xfull, res_idx, nbr):
+    """Distance-weighted neighbourhood stats with two kernel widths."""
+    ptr, idx, dist = nbr["nbr12_ptr"], nbr["nbr12_idx"], nbr["nbr12_dist"]
+    rows = []
+    for r in res_idx:
+        j = idx[ptr[r]:ptr[r + 1]]
+        d = dist[ptr[r]:ptr[r + 1]]
+        row = []
+        for scale in (3.0, 6.0):
+            if len(j):
+                w = np.exp(-d / scale)
+                nb = Xfull[j]
+                row += [float(w.sum()),
+                        float((w * nb[:, C_RSASA]).sum() / w.sum()),
+                        float((w * nb[:, C_SS]).sum() / w.sum()),
+                        float((w * nb[:, C_LOC_R]).sum() / w.sum())]
+            else:
+                row += [0.0, 0.0, 0.0, 0.0]
+        rows.append(row)
+    return np.asarray(rows, dtype=np.float32)
+
+
 def bin_features(Xfull, res_idx, nbr):
     """Distance-binned spatial features from the 12-angstrom CSR list."""
     ptr, idx, dist = nbr["nbr12_ptr"], nbr["nbr12_idx"], nbr["nbr12_dist"]
@@ -218,22 +240,26 @@ def build(labels_dir, split_proteins, mode, feature_set):
             Xfull = z[f"r{r}_res_X"]
             X = Xfull[res].copy()
             if feature_set in ("thr", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "spatfull"):
+                               "seqspatthr_bins", "full", "spatfull", "fullk"):
                 X = np.concatenate([X, thr_features(X, mode, z[f"r{r}_nbr_cnt"][res])], axis=1)
             if feature_set in ("seq", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full"):
+                               "seqspatthr_bins", "full", "fullk"):
                 X = np.concatenate([X, seq_features(Xfull, res)], axis=1)
             if feature_set in ("spat", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "spatfull"):
+                               "seqspatthr_bins", "full", "spatfull", "fullk"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist",
                         "nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, spat_features(Xfull, res, sub)], axis=1)
-            if feature_set in ("seqspatthr_bins", "full", "spatfull"):
+            if feature_set in ("seqspatthr_bins", "full", "spatfull", "fullk"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, bin_features(Xfull, res, sub)], axis=1)
-            if feature_set in ("seqspatthr_ctx", "full", "spatfull"):
+            if feature_set == "fullk":
+                sub = {k: nbr[f"r{r}_{k}"] for k in
+                       ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
+                X = np.concatenate([X, kernel_features(Xfull, res, sub)], axis=1)
+            if feature_set in ("seqspatthr_ctx", "full", "spatfull", "fullk"):
                 X = np.concatenate([X, ctx_features(Xfull, nbr[f"r{r}_ca_xyz"], len(res))], axis=1)
             Xs.append(X)
             Ys.append(z[f"r{r}_{mode}_y"])
@@ -560,6 +586,66 @@ def run_ens(labels_dir, split, sizes, feature_set):
     return out
 
 
+def run_ens_feat(labels_dir, split, sizes):
+    """A14: average of two pooled models trained on different feature sets
+    (full, which includes the sequence distribution, and spatfull, which
+    does not). Their per-phenomenon strengths differ, notably for the two
+    pocket phenomena."""
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    caches = {fs: {m: build(labels_dir, train_all + val + test, m, fs) for m in MODES}
+              for fs in ("full", "spatfull")}
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        per_mode = {m: {"n_train": int(len(stack(caches["full"][m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+        models = {}
+        for fs, cache in caches.items():
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], train_prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            clf = HistGradientBoostingClassifier(**MODEL_PARAMS)
+            clf.fit(np.concatenate(Xs), np.concatenate(ys))
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+            models[fs] = clf
+        for part, prots in (("val", val), ("test", test)):
+            preds = {}
+            for fs, cache in caches.items():
+                Xs = []
+                for mi, mode in enumerate(MODES):
+                    X, Y = stack(cache[mode], prots)
+                    for hi in range(6):
+                        oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                        lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                        oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                        Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                preds[fs] = models[fs].predict_proba(np.concatenate(Xs))[:, 1]
+            pa = np.mean(list(preds.values()), axis=0)
+            off = 0
+            for mode in MODES:
+                X, Y = stack(caches["full"][mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
 def _pooled_probs(clf, Xrows):
     """Predictions of a pooled model for given rows under all modes/horizons.
 
@@ -706,6 +792,9 @@ CONFIGS = {
     "A10b_pool_full_mlp": ("full", "pool_both_mlp"),
     "A11_ens_full": ("full", "ens"),
     "A12_pool_spatfull": ("spatfull", "pool_both"),
+    # Round 6/7
+    "A13_pool_fullk": ("fullk", "pool_both"),
+    "A14_ens_feat": ("full", "ens_feat"),
 }
 
 
@@ -727,6 +816,8 @@ def main():
             results = run_round2(labels_dir, split, sizes, feature_set, org)
         elif org == "ens":
             results = run_ens(labels_dir, split, sizes, feature_set)
+        elif org == "ens_feat":
+            results = run_ens_feat(labels_dir, split, sizes)
         elif org == "stack":
             results = run_stack(labels_dir, split, sizes, feature_set)
         else:
