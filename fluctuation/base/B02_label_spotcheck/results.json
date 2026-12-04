@@ -1,0 +1,53 @@
+{
+  "experiment": "B02_label_spotcheck",
+  "proteins": {
+    "1doi_A": {
+      "rsasa0_mean_abs_diff": 0.017057582009162964,
+      "rsasa0_max_abs_diff": 0.07655046962076073,
+      "rsasa0_corr": 0.9955247145389134,
+      "sasa_expose_n_candidates_saved": 64,
+      "sasa_expose_n_candidates_new": 64,
+      "sasa_expose_n_candidates_common": 64,
+      "sasa_expose_label_agreement_90ns_common": 0.96875,
+      "sasa_bury_n_candidates_saved": 64,
+      "sasa_bury_n_candidates_new": 64,
+      "sasa_bury_n_candidates_common": 64,
+      "sasa_bury_label_agreement_90ns_common": 0.984375,
+      "pocket_open_n_candidates_saved": 102,
+      "pocket_open_n_candidates_new": 102,
+      "pocket_open_n_candidates_common": 102,
+      "pocket_open_label_agreement_90ns_common": 0.9901960784313726,
+      "pocket_close_n_candidates_saved": 107,
+      "pocket_close_n_candidates_new": 106,
+      "pocket_close_n_candidates_common": 105,
+      "pocket_close_label_agreement_90ns_common": 1.0,
+      "rot_flip_label_agreement_90ns": 1.0,
+      "chi1_angle_mean_abs_diff_deg_vs_gen": 5.214992556037433e-15,
+      "chi1_angle_max_abs_diff_deg_vs_gen": 5.684341886080802e-14
+    },
+    "2pv4_A": {
+      "rsasa0_mean_abs_diff": 0.01727591990221945,
+      "rsasa0_max_abs_diff": 0.07172850658351737,
+      "rsasa0_corr": 0.9939866635080796,
+      "sasa_expose_n_candidates_saved": 59,
+      "sasa_expose_n_candidates_new": 57,
+      "sasa_expose_n_candidates_common": 57,
+      "sasa_expose_label_agreement_90ns_common": 0.9824561403508771,
+      "sasa_bury_n_candidates_saved": 86,
+      "sasa_bury_n_candidates_new": 88,
+      "sasa_bury_n_candidates_common": 86,
+      "sasa_bury_label_agreement_90ns_common": 0.9767441860465116,
+      "pocket_open_n_candidates_saved": 98,
+      "pocket_open_n_candidates_new": 92,
+      "pocket_open_n_candidates_common": 92,
+      "pocket_open_label_agreement_90ns_common": 0.9782608695652174,
+      "pocket_close_n_candidates_saved": 134,
+      "pocket_close_n_candidates_new": 134,
+      "pocket_close_n_candidates_common": 134,
+      "pocket_close_label_agreement_90ns_common": 1.0,
+      "rot_flip_label_agreement_90ns": 1.0,
+      "chi1_angle_mean_abs_diff_deg_vs_gen": 8.052817671947802e-15,
+      "chi1_angle_max_abs_diff_deg_vs_gen": 5.684341886080802e-14
+    }
+  }
+}
