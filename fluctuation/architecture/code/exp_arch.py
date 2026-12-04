@@ -671,6 +671,64 @@ def run_ens3(labels_dir, split, sizes, combos=None, caches_needed=("full", "spat
     return out
 
 
+def run_pool_split(labels_dir, split, sizes, feature_set):
+    """A20: like pool_both but with two models, one for the short
+    horizons (1/5/10 ns) and one for the long horizons (30/50/90 ns)."""
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    cache = {m: build(labels_dir, train_all + val + test, m, feature_set) for m in MODES}
+    groups = ((0, 1, 2), (3, 4, 5))
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        per_mode = {m: {"n_train": int(len(stack(cache[m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+        models = {}
+        for gi, hs in enumerate(groups):
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], train_prots)
+                for hi in hs:
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            clf = HistGradientBoostingClassifier(**MODEL_PARAMS)
+            clf.fit(np.concatenate(Xs), np.concatenate(ys))
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+            models[gi] = clf
+        for part, prots in (("val", val), ("test", test)):
+            preds = {}
+            for gi, hs in enumerate(groups):
+                Xs = []
+                for mi, mode in enumerate(MODES):
+                    X, Y = stack(cache[mode], prots)
+                    for hi in hs:
+                        oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                        lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                        oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                        Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                preds[gi] = models[gi].predict_proba(np.concatenate(Xs))[:, 1]
+            offs = {0: 0, 1: 0}
+            for mode in MODES:
+                X, Y = stack(cache[mode], prots)
+                for gi, hs in enumerate(groups):
+                    for hi in hs:
+                        seg = preds[gi][offs[gi]:offs[gi] + len(X)]; offs[gi] += len(X)
+                        per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
 def run_cal(labels_dir, split, sizes):
     """A19: A14's two pooled models, plus a per-phenomenon/per-horizon
     Platt calibration fitted on the validation proteins only. The
@@ -974,6 +1032,8 @@ CONFIGS = {
     "A18_ens5": ("full", "ens5"),
     # Round 12
     "A19_cal": ("full", "cal"),
+    # Round 13
+    "A20_pool_split": ("full", "pool_split"),
 }
 
 
@@ -1006,6 +1066,8 @@ def main():
                                 caches_needed=("full", "spatfull", "fullk"))
         elif org == "cal":
             results = run_cal(labels_dir, split, sizes)
+        elif org == "pool_split":
+            results = run_pool_split(labels_dir, split, sizes, feature_set)
         elif org == "ens5":
             results = run_ens3(labels_dir, split, sizes,
                                 combos=[("full", "hgb"), ("full", "hgb2"),
