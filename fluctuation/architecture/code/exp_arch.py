@@ -448,6 +448,9 @@ GROUPS = {
 def make_learner(learner):
     if learner == "hgb":
         return HistGradientBoostingClassifier(**MODEL_PARAMS)
+    if learner == "hgb2":
+        params = dict(MODEL_PARAMS); params["random_state"] = 777
+        return HistGradientBoostingClassifier(**params)
     if learner == "logreg":
         from sklearn.linear_model import LogisticRegression
         from sklearn.pipeline import make_pipeline
@@ -883,6 +886,8 @@ CONFIGS = {
     "A16_ens4": ("full", "ens4"),
     # Round 10
     "A17_pool_fullr": ("fullr", "pool_both"),
+    # Round 11
+    "A18_ens5": ("full", "ens5"),
 }
 
 
@@ -912,6 +917,12 @@ def main():
             results = run_ens3(labels_dir, split, sizes,
                                 combos=[("full", "hgb"), ("spatfull", "hgb"),
                                         ("full", "et"), ("fullk", "hgb")],
+                                caches_needed=("full", "spatfull", "fullk"))
+        elif org == "ens5":
+            results = run_ens3(labels_dir, split, sizes,
+                                combos=[("full", "hgb"), ("full", "hgb2"),
+                                        ("spatfull", "hgb"), ("full", "et"),
+                                        ("fullk", "hgb")],
                                 caches_needed=("full", "spatfull", "fullk"))
         elif org == "stack":
             results = run_stack(labels_dir, split, sizes, feature_set)
