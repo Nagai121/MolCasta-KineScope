@@ -1221,6 +1221,8 @@ CONFIGS = {
     "A23_wens": ("full", "wens"),
     # Round 17
     "A24_pool_fullg": ("fullg", "pool_both"),
+    # Round 18
+    "A25_ens_gnm": ("full", "ens_gnm"),
 }
 
 
@@ -1259,6 +1261,10 @@ def main():
             results = run_bag(labels_dir, split, sizes, feature_set)
         elif org == "wens":
             results = run_wens(labels_dir, split, sizes)
+        elif org == "ens_gnm":
+            results = run_ens3(labels_dir, split, sizes,
+                                combos=[("full", "hgb"), ("fullg", "hgb")],
+                                caches_needed=("full", "fullg"))
         elif org == "ens5r":
             results = run_ens3(labels_dir, split, sizes,
                                 combos=[("full", "hgb"), ("spatfull", "hgb"),
