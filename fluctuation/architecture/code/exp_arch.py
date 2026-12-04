@@ -671,6 +671,65 @@ def run_ens3(labels_dir, split, sizes, combos=None, caches_needed=("full", "spat
     return out
 
 
+def run_bag(labels_dir, split, sizes, feature_set, n_bags=5):
+    """A21: pooled model trained on bootstrap resamples of the training
+    protein list (sampling proteins with replacement), averaged over
+    bags. Targets protein-level variance, which dominates with few
+    training proteins."""
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    cache = {m: build(labels_dir, train_all + val + test, m, feature_set) for m in MODES}
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        rng = random.Random(20261204 + size)
+        bags = [[rng.choice(train_prots) for _ in range(size)] for _ in range(n_bags)]
+        per_mode = {m: {"n_train": int(len(stack(cache[m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+        models = []
+        for bag in bags:
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], bag)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            clf = HistGradientBoostingClassifier(**MODEL_PARAMS)
+            clf.fit(np.concatenate(Xs), np.concatenate(ys))
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+            models.append(clf)
+        for part, prots in (("val", val), ("test", test)):
+            Xs = []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+            Xe = np.concatenate(Xs)
+            pa = np.mean([c.predict_proba(Xe)[:, 1] for c in models], axis=0)
+            off = 0
+            for mode in MODES:
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
 def run_pool_split(labels_dir, split, sizes, feature_set):
     """A20: like pool_both but with two models, one for the short
     horizons (1/5/10 ns) and one for the long horizons (30/50/90 ns)."""
@@ -1034,6 +1093,8 @@ CONFIGS = {
     "A19_cal": ("full", "cal"),
     # Round 13
     "A20_pool_split": ("full", "pool_split"),
+    # Round 14
+    "A21_bag": ("full", "bag"),
 }
 
 
@@ -1068,6 +1129,8 @@ def main():
             results = run_cal(labels_dir, split, sizes)
         elif org == "pool_split":
             results = run_pool_split(labels_dir, split, sizes, feature_set)
+        elif org == "bag":
+            results = run_bag(labels_dir, split, sizes, feature_set)
         elif org == "ens5":
             results = run_ens3(labels_dir, split, sizes,
                                 combos=[("full", "hgb"), ("full", "hgb2"),
