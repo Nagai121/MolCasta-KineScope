@@ -155,6 +155,22 @@ def ctx_features(Xfull, ca_xyz, n_rows):
     return np.tile(ctx, (n_rows, 1))
 
 
+REL_COLS = (C_RSASA, C_LOC_R, 2, 3, C_SS, 7)
+
+
+def rel_features(Xfull, res_idx):
+    """Value relative to the whole-protein distribution of the same
+    replica: difference from the mean for a few key columns, plus the
+    within-protein rank (percentile) of exposure and local exposure."""
+    rows = []
+    for r in res_idx:
+        row = [float(Xfull[r, c] - Xfull[:, c].mean()) for c in REL_COLS]
+        for c in (C_RSASA, C_LOC_R):
+            row.append(float((Xfull[:, c] < Xfull[r, c]).mean()))
+        rows.append(row)
+    return np.asarray(rows, dtype=np.float32)
+
+
 def kernel_features(Xfull, res_idx, nbr):
     """Distance-weighted neighbourhood stats with two kernel widths."""
     ptr, idx, dist = nbr["nbr12_ptr"], nbr["nbr12_idx"], nbr["nbr12_dist"]
@@ -240,18 +256,18 @@ def build(labels_dir, split_proteins, mode, feature_set):
             Xfull = z[f"r{r}_res_X"]
             X = Xfull[res].copy()
             if feature_set in ("thr", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "spatfull", "fullk"):
+                               "seqspatthr_bins", "full", "spatfull", "fullk", "fullr"):
                 X = np.concatenate([X, thr_features(X, mode, z[f"r{r}_nbr_cnt"][res])], axis=1)
             if feature_set in ("seq", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "fullk"):
+                               "seqspatthr_bins", "full", "fullk", "fullr"):
                 X = np.concatenate([X, seq_features(Xfull, res)], axis=1)
             if feature_set in ("spat", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full", "spatfull", "fullk"):
+                               "seqspatthr_bins", "full", "spatfull", "fullk", "fullr"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist",
                         "nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, spat_features(Xfull, res, sub)], axis=1)
-            if feature_set in ("seqspatthr_bins", "full", "spatfull", "fullk"):
+            if feature_set in ("seqspatthr_bins", "full", "spatfull", "fullk", "fullr"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, bin_features(Xfull, res, sub)], axis=1)
@@ -259,7 +275,9 @@ def build(labels_dir, split_proteins, mode, feature_set):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, kernel_features(Xfull, res, sub)], axis=1)
-            if feature_set in ("seqspatthr_ctx", "full", "spatfull", "fullk"):
+            if feature_set == "fullr":
+                X = np.concatenate([X, rel_features(Xfull, res)], axis=1)
+            if feature_set in ("seqspatthr_ctx", "full", "spatfull", "fullk", "fullr"):
                 X = np.concatenate([X, ctx_features(Xfull, nbr[f"r{r}_ca_xyz"], len(res))], axis=1)
             Xs.append(X)
             Ys.append(z[f"r{r}_{mode}_y"])
@@ -863,6 +881,8 @@ CONFIGS = {
     "A15_ens3": ("full", "ens3"),
     # Round 9
     "A16_ens4": ("full", "ens4"),
+    # Round 10
+    "A17_pool_fullr": ("fullr", "pool_both"),
 }
 
 
