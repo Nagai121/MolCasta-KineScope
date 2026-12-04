@@ -1,0 +1,41 @@
+{
+  "seed": 20261204,
+  "n_proteins": 30,
+  "train": [
+    "1h02_B",
+    "1tzw_A",
+    "1uha_A",
+    "2e5y_B",
+    "2g7o_A",
+    "2hng_A",
+    "2jek_A",
+    "2w9y_A",
+    "2y1q_A",
+    "2ysk_A",
+    "3ush_B",
+    "3v3l_A",
+    "4cv4_A",
+    "4ksn_C",
+    "4o66_D",
+    "5wfy_A",
+    "6bn0_A",
+    "6o2v_A",
+    "6ono_C",
+    "7ead_A"
+  ],
+  "val": [
+    "1msc_A",
+    "1utg_A",
+    "1wna_A",
+    "3ehg_A",
+    "3pes_A"
+  ],
+  "test": [
+    "1doi_A",
+    "1lr0_A",
+    "2pv4_A",
+    "3bwu_D",
+    "5iqj_C"
+  ],
+  "note": "protein-level split, fixed for all fluctuation-family experiments; shuffled with random.Random(20261204) over the sorted 30-protein list"
+}
