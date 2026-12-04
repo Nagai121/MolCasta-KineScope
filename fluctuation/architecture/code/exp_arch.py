@@ -350,6 +350,279 @@ def run_pool_mode(labels_dir, split, sizes, feature_set, org):
     return out
 
 
+GROUPS = {
+    "sasa": ("sasa_expose", "sasa_bury", "pocket_open", "pocket_close"),
+    "ss": ("ss_form", "ss_diss"),
+    "rot": ("rot_flip",),
+}
+
+
+def make_learner(learner):
+    if learner == "hgb":
+        return HistGradientBoostingClassifier(**MODEL_PARAMS)
+    if learner == "logreg":
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        return make_pipeline(StandardScaler(),
+                             LogisticRegression(max_iter=1000, C=1.0))
+    if learner == "et":
+        from sklearn.ensemble import ExtraTreesClassifier
+        return ExtraTreesClassifier(n_estimators=200, min_samples_leaf=20,
+                                    n_jobs=2, random_state=20261204)
+    raise ValueError(learner)
+
+
+def run_round2(labels_dir, split, sizes, feature_set, org):
+    """Round 2 organisations.
+
+    - pool_group: one model per observable group (sasa / ss / rot),
+      modes and horizons pooled inside the group.
+    - pool_both_w: one model for everything, with a sample weight that
+      balances each mode x horizon cell and its positive/negative counts.
+    - pool_both_logreg / pool_both_et: one model for everything with a
+      different learner (logistic regression / extra trees).
+    """
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    cache = {m: build(labels_dir, train_all + val + test, m, feature_set) for m in MODES}
+    learner = {"pool_both_logreg": "logreg", "pool_both_et": "et"}.get(org, "hgb")
+    weighted = org == "pool_both_w"
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        per_mode = {m: {"n_train": int(len(stack(cache[m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+
+        def assemble(prots, mode_list):
+            Xs, ys = [], []
+            for mode in mode_list:
+                mi = MODES.index(mode)
+                X, Y = stack(cache[mode], prots)
+                if X is None:
+                    continue
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            return np.concatenate(Xs), np.concatenate(ys)
+
+        def weights_for(mode_list, prots):
+            ws = []
+            cells = []
+            for mode in mode_list:
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    cells.append((len(X), Y[:, hi]))
+            mean_n = np.mean([c[0] for c in cells])
+            for n, y in cells:
+                pos = max(int(y.sum()), 1)
+                neg = max(int((1 - y).sum()), 1)
+                w = np.where(y == 1, (n / (2.0 * pos)), (n / (2.0 * neg)))
+                ws.append(w * (mean_n / n))
+            return np.concatenate(ws)
+
+        if org == "pool_group":
+            group_list = list(GROUPS.values())
+        else:
+            group_list = [MODES]
+        for mode_list in group_list:
+            Xall, yall = assemble(train_prots, mode_list)
+            clf = make_learner(learner)
+            if weighted:
+                clf.fit(Xall, yall, **({"sample_weight": weights_for(mode_list, train_prots)}
+                                       if learner == "hgb" else {}))
+            else:
+                clf.fit(Xall, yall)
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+            for part, prots in (("val", val), ("test", test)):
+                Xa, _ = assemble(prots, mode_list)
+                pa = clf.predict_proba(Xa)[:, 1]
+                off = 0
+                for mode in mode_list:
+                    X, Y = stack(cache[mode], prots)
+                    for hi in range(6):
+                        seg = pa[off:off + len(X)]; off += len(X)
+                        per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        res = {"size": size, "train_proteins": train_prots,
+               "train_seconds": time.time() - t0, "model_size_bytes_total": int(mbytes),
+               "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+               "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+               "per_mode": per_mode}
+        out.append(res)
+        print(f"done size={size}", flush=True)
+    return out
+
+
+def run_ens(labels_dir, split, sizes, feature_set):
+    """A06: average of the pooled HistGradientBoosting and ExtraTrees models."""
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    cache = {m: build(labels_dir, train_all + val + test, m, feature_set) for m in MODES}
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        per_mode = {m: {"n_train": int(len(stack(cache[m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+
+        def assemble(prots):
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            return np.concatenate(Xs), np.concatenate(ys)
+
+        Xall, yall = assemble(train_prots)
+        models = [make_learner("hgb"), make_learner("et")]
+        for clf in models:
+            clf.fit(Xall, yall)
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+        for part, prots in (("val", val), ("test", test)):
+            Xa, _ = assemble(prots)
+            pa = np.mean([clf.predict_proba(Xa)[:, 1] for clf in models], axis=0)
+            off = 0
+            for mode in MODES:
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
+def _pooled_probs(clf, Xrows):
+    """Predictions of a pooled model for given rows under all modes/horizons.
+
+    Returns an array (n_rows, 7, 6)."""
+    n = len(Xrows)
+    out = np.zeros((n, 7, 6), dtype=np.float64)
+    for mi in range(7):
+        for hi in range(6):
+            oh_m = np.zeros((n, 7), np.float32); oh_m[:, mi] = 1.0
+            lh = np.full((n, 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+            oh_h = np.zeros((n, 6), np.float32); oh_h[:, hi] = 1.0
+            Xin = np.concatenate([Xrows, oh_m, lh, oh_h], axis=1)
+            out[:, mi, hi] = clf.predict_proba(Xin)[:, 1]
+    return out
+
+
+def run_stack(labels_dir, split, sizes, feature_set):
+    """A07: two-stage stacking.
+
+    Stage 1 is the pooled model (all modes and horizons in one model).
+    Its predictions for a candidate residue under every mode and horizon
+    (7 x 6 values) are appended as features, and stage 2 trains one
+    HistGradientBoosting model per mode x horizon on the original
+    features plus those 42 values. Stage-1 predictions for the training
+    proteins are made with 5-fold protein-level cross-fitting, so a
+    protein's own labels never enter its stage-1 features.
+    """
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    cache = {m: build(labels_dir, train_all + val + test, m, feature_set) for m in MODES}
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        t0, mbytes = time.time(), 0
+
+        def assemble(prots):
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            return np.concatenate(Xs), np.concatenate(ys)
+
+        def fit_pooled(prots):
+            Xa, ya = assemble(prots)
+            clf = HistGradientBoostingClassifier(**MODEL_PARAMS)
+            clf.fit(Xa, ya)
+            return clf
+
+        # stage-1 features for train proteins via protein-level cross-fitting
+        folds = [train_prots[i::5] for i in range(5)]
+        stage1_train = {}
+        for f in folds:
+            rest = [p for p in train_prots if p not in f]
+            clf_f = fit_pooled(rest)
+            for mode in MODES:
+                X, Y = stack(cache[mode], f)
+                stage1_train.setdefault(mode, {})[tuple(f)] = _pooled_probs(clf_f, X)
+        clf_full = fit_pooled(train_prots)
+        buf = io.BytesIO(); pickle.dump(clf_full, buf); mbytes += len(buf.getvalue())
+
+        def stage1_for(mode, prots, is_train):
+            if is_train:
+                # rebuild in the order of `prots` stacking
+                rows = []
+                prot_rows = {p: stack(cache[mode], [p])[0] for p in prots}
+                fold_map = {}
+                for f in folds:
+                    Xf, _ = stack(cache[mode], f)
+                    fold_map[tuple(f)] = (stage1_train[mode][tuple(f)], Xf)
+                offset = {}
+                for f in folds:
+                    off = 0
+                    for p in f:
+                        offset[p] = (tuple(f), off, off + len(prot_rows[p]))
+                        off += len(prot_rows[p])
+                for p in prots:
+                    key, a, b = offset[p]
+                    rows.append(fold_map[key][0][a:b])
+                return np.concatenate(rows)
+            X, Y = stack(cache[mode], prots)
+            return _pooled_probs(clf_full, X)
+
+        per_mode = {}
+        for mode in MODES:
+            Xtr, Ytr = stack(cache[mode], train_prots)
+            Xva, Yva = stack(cache[mode], val)
+            Xte, Yte = stack(cache[mode], test)
+            Ptr = stage1_for(mode, train_prots, True).reshape(len(Xtr), -1)
+            Pva = stage1_for(mode, val, False).reshape(len(Xva), -1)
+            Pte = stage1_for(mode, test, False).reshape(len(Xte), -1)
+            cells = {"n_train": int(len(Xtr)), "val": {}, "test": {}}
+            for hi, hns in enumerate(HORIZONS_NS):
+                p_te, b = fit_predict(np.concatenate([Xtr, Ptr], axis=1), Ytr[:, hi],
+                                      np.concatenate([Xte, Pte], axis=1))
+                p_va, b2 = fit_predict(np.concatenate([Xtr, Ptr], axis=1), Ytr[:, hi],
+                                       np.concatenate([Xva, Pva], axis=1))
+                mbytes += b
+                cells["val"][str(hns)] = cell_metrics(Yva[:, hi], p_va)
+                cells["test"][str(hns)] = cell_metrics(Yte[:, hi], p_te)
+            per_mode[mode] = cells
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
 CONFIGS = {
     # name: (feature_set, organisation)
     "A00_base_sep": ("base", "sep"),
@@ -363,6 +636,14 @@ CONFIGS = {
     "A03_pool_both": ("seqthr", "pool_both"),
     "A03b_pool_both_spat": ("seqspatthr", "pool_both"),
     "A03c_pool_horizon_spat": ("seqspatthr", "pool_horizon"),
+    # Round 2
+    "A04_pool_group": ("seqspatthr", "pool_group"),
+    "A05_pool_both_w": ("seqspatthr", "pool_both_w"),
+    "A05_pool_both_logreg": ("seqspatthr", "pool_both_logreg"),
+    "A05_pool_both_et": ("seqspatthr", "pool_both_et"),
+    # Round 3
+    "A06_ens": ("seqspatthr", "ens"),
+    "A07_stack": ("seqspatthr", "stack"),
 }
 
 
@@ -379,6 +660,12 @@ def main():
         t0 = time.time()
         if org in ("sep", "pool_horizon"):
             results = run_sep(labels_dir, split, sizes, feature_set, org)
+        elif org in ("pool_group", "pool_both_w", "pool_both_logreg", "pool_both_et"):
+            results = run_round2(labels_dir, split, sizes, feature_set, org)
+        elif org == "ens":
+            results = run_ens(labels_dir, split, sizes, feature_set)
+        elif org == "stack":
+            results = run_stack(labels_dir, split, sizes, feature_set)
         else:
             results = run_pool_mode(labels_dir, split, sizes, feature_set, org)
         payload = {"config": name, "feature_set": feature_set, "organisation": org,
