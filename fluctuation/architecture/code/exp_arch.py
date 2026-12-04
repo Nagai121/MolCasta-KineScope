@@ -141,6 +141,41 @@ def seq_features(Xfull, res_idx):
 NEIGHBORS_DIR = None  # set from main() when a spatial feature set is used
 
 
+def ctx_features(Xfull, ca_xyz, n_rows):
+    """Whole-protein context features, repeated for every candidate row."""
+    rg = float(np.sqrt(((ca_xyz - ca_xyz.mean(axis=0)) ** 2).sum(axis=1).mean()))
+    ctx = np.array([
+        np.log1p(len(Xfull)), rg,
+        Xfull[:, C_RSASA].mean(), Xfull[:, C_RSASA].std(),
+        Xfull[:, C_LOC_R].mean(), Xfull[:, C_SS].mean(),
+        Xfull[:, C_DEG8].mean(), Xfull[:, C_DEG10].mean(),
+        float((Xfull[:, C_RSASA] >= 0.25).mean()),
+        float((Xfull[:, C_RSASA] < 0.10).mean()),
+    ], dtype=np.float32)
+    return np.tile(ctx, (n_rows, 1))
+
+
+def bin_features(Xfull, res_idx, nbr):
+    """Distance-binned spatial features from the 12-angstrom CSR list."""
+    ptr, idx, dist = nbr["nbr12_ptr"], nbr["nbr12_idx"], nbr["nbr12_dist"]
+    edges = [(0.0, 6.0), (6.0, 8.0), (8.0, 10.0), (10.0, 12.01)]
+    rows = []
+    for r in res_idx:
+        j = idx[ptr[r]:ptr[r + 1]]
+        d = dist[ptr[r]:ptr[r + 1]]
+        row = []
+        for lo, hi in edges:
+            m = (d >= lo) & (d < hi)
+            if m.any():
+                nb = Xfull[j[m]]
+                row += [float(m.sum()), float(nb[:, C_RSASA].mean()),
+                        float(nb[:, C_SS].mean()), float(nb[:, C_RSASA].std())]
+            else:
+                row += [0.0, 0.0, 0.0, 0.0]
+        rows.append(row)
+    return np.asarray(rows, dtype=np.float32)
+
+
 def spat_features(Xfull, res_idx, nbr):
     """Spatial-neighbourhood distribution features from the CSR lists."""
     cols = [C_RSASA, C_SS, C_DEG8]
@@ -182,15 +217,24 @@ def build(labels_dir, split_proteins, mode, feature_set):
                 continue
             Xfull = z[f"r{r}_res_X"]
             X = Xfull[res].copy()
-            if feature_set in ("thr", "seqthr", "seqspatthr"):
+            if feature_set in ("thr", "seqthr", "seqspatthr", "seqspatthr_ctx",
+                               "seqspatthr_bins", "full"):
                 X = np.concatenate([X, thr_features(X, mode, z[f"r{r}_nbr_cnt"][res])], axis=1)
-            if feature_set in ("seq", "seqthr", "seqspatthr"):
+            if feature_set in ("seq", "seqthr", "seqspatthr", "seqspatthr_ctx",
+                               "seqspatthr_bins", "full"):
                 X = np.concatenate([X, seq_features(Xfull, res)], axis=1)
-            if feature_set in ("spat", "seqspatthr"):
+            if feature_set in ("spat", "seqspatthr", "seqspatthr_ctx",
+                               "seqspatthr_bins", "full"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist",
                         "nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, spat_features(Xfull, res, sub)], axis=1)
+            if feature_set in ("seqspatthr_bins", "full"):
+                sub = {k: nbr[f"r{r}_{k}"] for k in
+                       ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
+                X = np.concatenate([X, bin_features(Xfull, res, sub)], axis=1)
+            if feature_set in ("seqspatthr_ctx", "full"):
+                X = np.concatenate([X, ctx_features(Xfull, nbr[f"r{r}_ca_xyz"], len(res))], axis=1)
             Xs.append(X)
             Ys.append(z[f"r{r}_{mode}_y"])
         if Xs:
@@ -370,6 +414,14 @@ def make_learner(learner):
         from sklearn.ensemble import ExtraTreesClassifier
         return ExtraTreesClassifier(n_estimators=200, min_samples_leaf=20,
                                     n_jobs=2, random_state=20261204)
+    if learner == "mlp":
+        from sklearn.neural_network import MLPClassifier
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        return make_pipeline(StandardScaler(),
+                             MLPClassifier(hidden_layer_sizes=(64,),
+                                           max_iter=150, early_stopping=False,
+                                           random_state=20261204))
     raise ValueError(learner)
 
 
@@ -387,7 +439,8 @@ def run_round2(labels_dir, split, sizes, feature_set, org):
     order = train_all[:]
     random.Random(12345).shuffle(order)
     cache = {m: build(labels_dir, train_all + val + test, m, feature_set) for m in MODES}
-    learner = {"pool_both_logreg": "logreg", "pool_both_et": "et"}.get(org, "hgb")
+    learner = {"pool_both_logreg": "logreg", "pool_both_et": "et",
+               "pool_both_mlp": "mlp"}.get(org, "hgb")
     weighted = org == "pool_both_w"
     out = []
     for size in sizes:
@@ -644,6 +697,11 @@ CONFIGS = {
     # Round 3
     "A06_ens": ("seqspatthr", "ens"),
     "A07_stack": ("seqspatthr", "stack"),
+    # Round 4
+    "A08_pool_both_ctx": ("seqspatthr_ctx", "pool_both"),
+    "A09_pool_both_bins": ("seqspatthr_bins", "pool_both"),
+    "A08b_pool_both_full": ("full", "pool_both"),
+    "A10_pool_both_mlp": ("seqspatthr", "pool_both_mlp"),
 }
 
 
@@ -660,7 +718,8 @@ def main():
         t0 = time.time()
         if org in ("sep", "pool_horizon"):
             results = run_sep(labels_dir, split, sizes, feature_set, org)
-        elif org in ("pool_group", "pool_both_w", "pool_both_logreg", "pool_both_et"):
+        elif org in ("pool_group", "pool_both_w", "pool_both_logreg", "pool_both_et",
+                     "pool_both_mlp"):
             results = run_round2(labels_dir, split, sizes, feature_set, org)
         elif org == "ens":
             results = run_ens(labels_dir, split, sizes, feature_set)
