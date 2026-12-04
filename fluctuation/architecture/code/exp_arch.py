@@ -671,6 +671,82 @@ def run_ens3(labels_dir, split, sizes, combos=None, caches_needed=("full", "spat
     return out
 
 
+def run_wens(labels_dir, split, sizes):
+    """A23: the four A16 models averaged with weights from each member's
+    validation AUPRC (not the evaluation data)."""
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    combos = [("full", "hgb"), ("spatfull", "hgb"), ("full", "et"), ("fullk", "hgb")]
+    caches = {fs: {m: build(labels_dir, train_all + val + test, m, fs) for m in MODES}
+              for fs in ("full", "spatfull", "fullk")}
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        per_mode = {m: {"n_train": int(len(stack(caches["full"][m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        t0, mbytes = time.time(), 0
+        models = {}
+        for fs, learner in combos:
+            cache = caches[fs]
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], train_prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            clf = make_learner(learner)
+            clf.fit(np.concatenate(Xs), np.concatenate(ys))
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+            models[(fs, learner)] = clf
+
+        def member_probs(clf, fs, prots):
+            cache = caches[fs]
+            Xs = []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+            return clf.predict_proba(np.concatenate(Xs))[:, 1]
+
+        def cell_auprc(prots, pa):
+            off = 0
+            vals = []
+            for mode in MODES:
+                X, Y = stack(caches["full"][mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    vals.append(cell_metrics(Y[:, hi], seg)["auprc"])
+            return float(np.mean([v for v in vals if v is not None]))
+
+        w = np.array([cell_auprc(val, member_probs(models[c], c[0], val)) for c in combos])
+        w = np.clip(w, 0.05, None); w = w / w.sum()
+        for part, prots in (("val", val), ("test", test)):
+            pa = sum(wi * member_probs(models[c], c[0], prots)
+                     for wi, c in zip(w, combos))
+            off = 0
+            for mode in MODES:
+                X, Y = stack(caches["full"][mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "weights": [float(x) for x in w],
+                    "per_mode": per_mode})
+        print(f"done size={size} weights={np.round(w, 3)}", flush=True)
+    return out
+
+
 def run_bag(labels_dir, split, sizes, feature_set, n_bags=5):
     """A21: pooled model trained on bootstrap resamples of the training
     protein list (sampling proteins with replacement), averaged over
@@ -1095,6 +1171,10 @@ CONFIGS = {
     "A20_pool_split": ("full", "pool_split"),
     # Round 14
     "A21_bag": ("full", "bag"),
+    # Round 15
+    "A22_ens5r": ("full", "ens5r"),
+    # Round 16
+    "A23_wens": ("full", "wens"),
 }
 
 
@@ -1131,6 +1211,14 @@ def main():
             results = run_pool_split(labels_dir, split, sizes, feature_set)
         elif org == "bag":
             results = run_bag(labels_dir, split, sizes, feature_set)
+        elif org == "wens":
+            results = run_wens(labels_dir, split, sizes)
+        elif org == "ens5r":
+            results = run_ens3(labels_dir, split, sizes,
+                                combos=[("full", "hgb"), ("spatfull", "hgb"),
+                                        ("full", "et"), ("fullk", "hgb"),
+                                        ("fullr", "hgb")],
+                                caches_needed=("full", "spatfull", "fullk", "fullr"))
         elif org == "ens5":
             results = run_ens3(labels_dir, split, sizes,
                                 combos=[("full", "hgb"), ("full", "hgb2"),
