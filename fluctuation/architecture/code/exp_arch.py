@@ -218,22 +218,22 @@ def build(labels_dir, split_proteins, mode, feature_set):
             Xfull = z[f"r{r}_res_X"]
             X = Xfull[res].copy()
             if feature_set in ("thr", "seqthr", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full"):
+                               "seqspatthr_bins", "full", "spatfull"):
                 X = np.concatenate([X, thr_features(X, mode, z[f"r{r}_nbr_cnt"][res])], axis=1)
             if feature_set in ("seq", "seqthr", "seqspatthr", "seqspatthr_ctx",
                                "seqspatthr_bins", "full"):
                 X = np.concatenate([X, seq_features(Xfull, res)], axis=1)
             if feature_set in ("spat", "seqspatthr", "seqspatthr_ctx",
-                               "seqspatthr_bins", "full"):
+                               "seqspatthr_bins", "full", "spatfull"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr8_ptr", "nbr8_idx", "nbr8_dist",
                         "nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, spat_features(Xfull, res, sub)], axis=1)
-            if feature_set in ("seqspatthr_bins", "full"):
+            if feature_set in ("seqspatthr_bins", "full", "spatfull"):
                 sub = {k: nbr[f"r{r}_{k}"] for k in
                        ("nbr12_ptr", "nbr12_idx", "nbr12_dist")}
                 X = np.concatenate([X, bin_features(Xfull, res, sub)], axis=1)
-            if feature_set in ("seqspatthr_ctx", "full"):
+            if feature_set in ("seqspatthr_ctx", "full", "spatfull"):
                 X = np.concatenate([X, ctx_features(Xfull, nbr[f"r{r}_ca_xyz"], len(res))], axis=1)
             Xs.append(X)
             Ys.append(z[f"r{r}_{mode}_y"])
@@ -702,6 +702,10 @@ CONFIGS = {
     "A09_pool_both_bins": ("seqspatthr_bins", "pool_both"),
     "A08b_pool_both_full": ("full", "pool_both"),
     "A10_pool_both_mlp": ("seqspatthr", "pool_both_mlp"),
+    # Round 5
+    "A10b_pool_full_mlp": ("full", "pool_both_mlp"),
+    "A11_ens_full": ("full", "ens"),
+    "A12_pool_spatfull": ("spatfull", "pool_both"),
 }
 
 
