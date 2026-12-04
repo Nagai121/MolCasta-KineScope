@@ -671,6 +671,90 @@ def run_ens3(labels_dir, split, sizes, combos=None, caches_needed=("full", "spat
     return out
 
 
+def run_cal(labels_dir, split, sizes):
+    """A19: A14's two pooled models, plus a per-phenomenon/per-horizon
+    Platt calibration fitted on the validation proteins only. The
+    calibration is monotone within each cell, so AUPRC is unchanged by
+    construction; Brier and ECE are what can improve."""
+    from sklearn.linear_model import LogisticRegression
+    train_all, val, test = split["train"], split["val"], split["test"]
+    order = train_all[:]
+    random.Random(12345).shuffle(order)
+    caches = {fs: {m: build(labels_dir, train_all + val + test, m, fs) for m in MODES}
+              for fs in ("full", "spatfull")}
+    out = []
+    for size in sizes:
+        train_prots = sorted(order[:size])
+        t0, mbytes = time.time(), 0
+        models = {}
+        for fs, cache in caches.items():
+            Xs, ys = [], []
+            for mi, mode in enumerate(MODES):
+                X, Y = stack(cache[mode], train_prots)
+                for hi in range(6):
+                    oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                    lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                    oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                    Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                    ys.append(Y[:, hi])
+            clf = HistGradientBoostingClassifier(**MODEL_PARAMS)
+            clf.fit(np.concatenate(Xs), np.concatenate(ys))
+            buf = io.BytesIO(); pickle.dump(clf, buf); mbytes += len(buf.getvalue())
+            models[fs] = clf
+
+        def avg_probs(prots):
+            all_preds = []
+            for fs, cache in caches.items():
+                Xs = []
+                for mi, mode in enumerate(MODES):
+                    X, Y = stack(cache[mode], prots)
+                    for hi in range(6):
+                        oh_m = np.zeros((len(X), 7), np.float32); oh_m[:, mi] = 1.0
+                        lh = np.full((len(X), 1), np.log1p(HORIZONS_NS[hi]), np.float32)
+                        oh_h = np.zeros((len(X), 6), np.float32); oh_h[:, hi] = 1.0
+                        Xs.append(np.concatenate([X, oh_m, lh, oh_h], axis=1))
+                all_preds.append(models[fs].predict_proba(np.concatenate(Xs))[:, 1])
+            return np.mean(all_preds, axis=0)
+
+        pv = avg_probs(val)
+        cals = {}
+        off = 0
+        for mode in MODES:
+            X, Y = stack(caches["full"][mode], val)
+            for hi in range(6):
+                seg = pv[off:off + len(X)]; off += len(X)
+                eps = 1e-6
+                z = np.log(np.clip(seg, eps, 1 - eps) / (1 - np.clip(seg, eps, 1 - eps)))
+                lr = LogisticRegression(C=1.0, max_iter=200)
+                lr.fit(z.reshape(-1, 1), Y[:, hi])
+                cals[(mode, hi)] = lr
+        per_mode = {m: {"n_train": int(len(stack(caches["full"][m], train_prots)[0])),
+                        "val": {}, "test": {}} for m in MODES}
+        unc_mode = {m: {"test": {}} for m in MODES}
+        for part, prots in (("val", val), ("test", test)):
+            pa = avg_probs(prots)
+            off = 0
+            for mode in MODES:
+                X, Y = stack(caches["full"][mode], prots)
+                for hi in range(6):
+                    seg = pa[off:off + len(X)]; off += len(X)
+                    if part == "test":
+                        unc_mode[mode]["test"][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], seg)
+                    eps = 1e-6
+                    z = np.log(np.clip(seg, eps, 1 - eps) / (1 - np.clip(seg, eps, 1 - eps)))
+                    pc = cals[(mode, hi)].predict_proba(z.reshape(-1, 1))[:, 1]
+                    per_mode[mode][part][str(HORIZONS_NS[hi])] = cell_metrics(Y[:, hi], pc)
+        out.append({"size": size, "train_proteins": train_prots,
+                    "train_seconds": time.time() - t0,
+                    "model_size_bytes_total": int(mbytes),
+                    "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
+                    "macro_val": macro(per_mode, "val"), "macro_test": macro(per_mode, "test"),
+                    "macro_test_uncalibrated": macro(unc_mode, "test"),
+                    "per_mode": per_mode})
+        print(f"done size={size}", flush=True)
+    return out
+
+
 def run_ens_feat(labels_dir, split, sizes):
     """A14: average of two pooled models trained on different feature sets
     (full, which includes the sequence distribution, and spatfull, which
@@ -888,6 +972,8 @@ CONFIGS = {
     "A17_pool_fullr": ("fullr", "pool_both"),
     # Round 11
     "A18_ens5": ("full", "ens5"),
+    # Round 12
+    "A19_cal": ("full", "cal"),
 }
 
 
@@ -918,6 +1004,8 @@ def main():
                                 combos=[("full", "hgb"), ("spatfull", "hgb"),
                                         ("full", "et"), ("fullk", "hgb")],
                                 caches_needed=("full", "spatfull", "fullk"))
+        elif org == "cal":
+            results = run_cal(labels_dir, split, sizes)
         elif org == "ens5":
             results = run_ens3(labels_dir, split, sizes,
                                 combos=[("full", "hgb"), ("full", "hgb2"),
